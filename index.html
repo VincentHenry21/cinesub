@@ -1,0 +1,1676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <title>CineSub — Cinema Stream &amp; Myanmar Subtitle Player</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Myanmar:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap');
+
+    :root {
+      --bg-base: #0c0d10;
+      --bg-surface: #14161b;
+      --bg-elevated: #1c1f26;
+      --border-hairline: rgba(244, 244, 245, 0.08);
+      --text-primary: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #e5a00d;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      margin: 0;
+    }
+
+    .font-mono-num {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .myanmar-text {
+      font-family: 'Noto Sans Myanmar', 'Myanmar Text', 'Padauk', 'Pyidaungsu', sans-serif;
+    }
+
+    input[type="range"].seek-bar {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    input[type="range"].seek-bar::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 9999px;
+    }
+
+    input[type="range"].seek-bar::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 12px;
+      width: 12px;
+      border-radius: 9999px;
+      background: #f4f4f5;
+      margin-top: -4px;
+      transition: transform 0.15s cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    input[type="range"].seek-bar:hover::-webkit-slider-thumb {
+      transform: scale(1.15);
+    }
+
+    video::-webkit-media-controls {
+      display: none !important;
+    }
+
+    .player-shell:fullscreen {
+      width: 100vw;
+      height: 100vh;
+      border-radius: 0;
+      border: none;
+    }
+
+    .player-shell.cinema-fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      width: 100vw;
+      height: 100vh;
+      aspect-ratio: auto;
+      border-radius: 0;
+      border: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased overflow-x-hidden">
+  <!-- Top Bar -->
+  <header class="border-b border-[rgba(244,244,245,0.08)] bg-[#0c0d10]/95 sticky top-0 z-30">
+    <div class="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-8 h-8 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.08)] flex items-center justify-center text-[#e5a00d] shrink-0">
+          <i data-lucide="film" class="w-4 h-4" stroke-width="1.5"></i>
+        </div>
+        <div class="flex items-baseline gap-3 min-w-0">
+          <span class="text-base font-semibold tracking-tight text-[#f4f4f5]">CineSub</span>
+          <span class="hidden sm:inline text-xs text-[#71717a] truncate">Stream &amp; Myanmar subtitle player</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-open-video" type="button" class="inline-flex items-center gap-2 h-9 px-3.5 rounded-md bg-[#f4f4f5] hover:bg-[#e4e4e7] text-[#0c0d10] font-medium text-xs transition-colors cursor-pointer">
+          <i data-lucide="folder-open" class="w-4 h-4" stroke-width="1.5"></i>
+          <span>Load video</span>
+        </button>
+        <button id="btn-open-sub" type="button" class="inline-flex items-center gap-2 h-9 px-3.5 rounded-md bg-[#1c1f26] hover:bg-[#252932] text-[#f4f4f5] border border-[rgba(244,244,245,0.08)] font-medium text-xs transition-colors cursor-pointer">
+          <i data-lucide="captions" class="w-4 h-4 text-[#a1a1aa]" stroke-width="1.5"></i>
+          <span>Load subtitle</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hidden file inputs -->
+  <input id="input-video" type="file" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v" class="hidden" />
+  <input id="input-sub" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" class="hidden" />
+  <input id="input-import-lib" type="file" accept=".json,application/json" class="hidden" />
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6 flex flex-col gap-6">
+    <!-- Toast Notification -->
+    <div id="toast" class="hidden fixed bottom-6 right-6 z-[60] max-w-sm bg-[#1c1f26] border border-[rgba(244,244,245,0.12)] text-[#f4f4f5] px-4 py-3 rounded-lg flex items-center gap-2.5 text-xs">
+      <i data-lucide="info" class="w-4 h-4 text-[#e5a00d] shrink-0" stroke-width="1.5"></i>
+      <span id="toast-msg"></span>
+    </div>
+
+    <!-- Screening Stage + Adaptive Ambient Backdrop -->
+    <div class="relative w-full">
+      <canvas id="ambient-canvas" width="32" height="18" class="pointer-events-none absolute -inset-6 w-[calc(100%+3rem)] h-[calc(100%+3rem)] rounded-3xl blur-3xl opacity-50 transition-opacity duration-300"></canvas>
+
+      <section id="player-shell" class="player-shell relative w-full bg-[#050608] rounded-xl overflow-hidden border border-[rgba(244,244,245,0.08)] aspect-video flex items-center justify-center group select-none z-10">
+        <video id="video-el" class="w-full h-full object-contain bg-[#050608]" playsinline></video>
+        <iframe id="embed-el" class="hidden w-full h-full border-0 bg-[#050608]" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen" allowfullscreen></iframe>
+
+        <!-- Custom Subtitle Overlay (Supports English, Burmese, and Live Voice Translation) -->
+        <div id="subtitle-layer" class="pointer-events-none absolute inset-x-6 flex justify-center transition-[bottom] duration-150 z-20" style="bottom: 14%;">
+          <div id="subtitle-box" class="hidden myanmar-text text-center px-4 py-1.5 rounded-md leading-relaxed max-w-3xl break-words whitespace-pre-line" style="font-size: 22px; background-color: rgba(12, 13, 16, 0.78); color: #f4f4f5;"></div>
+        </div>
+
+        <!-- Empty / Dropzone State -->
+        <div id="empty-overlay" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#101216]">
+          <div class="w-12 h-12 rounded-lg bg-[#1c1f26] border border-[rgba(244,244,245,0.08)] flex items-center justify-center text-[#a1a1aa] mb-4">
+            <i data-lucide="clapperboard" class="w-5 h-5" stroke-width="1.5"></i>
+          </div>
+          <h1 class="text-lg font-medium text-[#f4f4f5] mb-1">Drop a video file or open a stream</h1>
+          <p class="text-xs text-[#a1a1aa] max-w-md mb-6 leading-relaxed">
+            Plays local MP4, WebM, and MOV files, direct .m3u8 (HLS) and .mpd (DASH) streams, and YouTube or Vimeo video links with English-to-Burmese caption translation.
+          </p>
+          <div class="flex flex-wrap items-center justify-center gap-3">
+            <button id="btn-drop-video" type="button" class="inline-flex items-center gap-2 h-9 px-4 rounded-md bg-[#f4f4f5] hover:bg-[#e4e4e7] text-[#0c0d10] font-medium text-xs transition-colors cursor-pointer">
+              <i data-lucide="upload" class="w-4 h-4" stroke-width="1.5"></i>
+              <span>Choose video file</span>
+            </button>
+            <button id="btn-load-demo" type="button" class="inline-flex items-center gap-2 h-9 px-4 rounded-md bg-[#1c1f26] hover:bg-[#252932] text-[#f4f4f5] border border-[rgba(244,244,245,0.08)] font-medium text-xs transition-colors cursor-pointer">
+              <i data-lucide="play" class="w-4 h-4 text-[#a1a1aa]" stroke-width="1.5"></i>
+              <span>Play test clip</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Drag-over highlight -->
+        <div id="drag-overlay" class="hidden absolute inset-0 bg-[#14161b]/90 border border-dashed border-[#e5a00d] flex items-center justify-center z-30 pointer-events-none">
+          <div class="bg-[#1c1f26] px-4 py-2.5 rounded-md border border-[rgba(244,244,245,0.12)] text-[#f4f4f5] font-medium text-xs flex items-center gap-2">
+            <i data-lucide="file-video" class="w-4 h-4 text-[#e5a00d]" stroke-width="1.5"></i>
+            <span>Drop video or subtitle file</span>
+          </div>
+        </div>
+
+        <!-- Top Info Bar -->
+        <div id="top-bar" class="absolute top-0 inset-x-0 px-4 py-3 bg-[#0c0d10]/85 border-b border-[rgba(244,244,245,0.06)] flex items-center justify-between gap-4 opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none z-20">
+          <div class="min-w-0 flex items-center gap-3">
+            <p id="now-playing-title" class="text-xs font-medium text-[#f4f4f5] truncate">No file loaded</p>
+            <span class="text-[#71717a]">·</span>
+            <p id="now-playing-sub" class="text-xs text-[#a1a1aa] truncate">No subtitle</p>
+          </div>
+          <span id="stream-badge" class="hidden font-mono-num text-[11px] px-2 py-0.5 rounded bg-[#1c1f26] border border-[rgba(244,244,245,0.08)] text-[#e5a00d]"></span>
+        </div>
+
+        <!-- Bottom Controls Bar -->
+        <div id="controls-bar" class="hidden absolute bottom-0 inset-x-0 bg-[#0c0d10]/90 border-t border-[rgba(244,244,245,0.08)] py-3 px-4 flex flex-col gap-2 transition-opacity duration-150 z-20">
+          <div class="flex items-center gap-3">
+            <span id="time-current" class="font-mono-num text-[11px] text-[#a1a1aa] w-12 text-right shrink-0">00:00</span>
+            <input id="seek-bar" type="range" min="0" max="100" step="0.1" value="0" class="seek-bar flex-1" aria-label="Seek video" />
+            <span id="time-duration" class="font-mono-num text-[11px] text-[#71717a] w-12 shrink-0">00:00</span>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1">
+              <button id="btn-play" type="button" class="w-8 h-8 rounded-md hover:bg-[#1c1f26] text-[#f4f4f5] flex items-center justify-center transition-colors cursor-pointer" title="Play or pause (Space)">
+                <i id="icon-play" data-lucide="play" class="w-4 h-4" stroke-width="1.5"></i>
+              </button>
+              <button id="btn-back-10" type="button" class="h-8 px-2 rounded-md hover:bg-[#1c1f26] text-[#a1a1aa] hover:text-[#f4f4f5] transition-colors cursor-pointer text-xs font-mono-num flex items-center gap-1" title="Back 10s (Left Arrow)">
+                <i data-lucide="rotate-ccw" class="w-4 h-4" stroke-width="1.5"></i>
+                <span class="hidden sm:inline">10s</span>
+              </button>
+              <button id="btn-fwd-10" type="button" class="h-8 px-2 rounded-md hover:bg-[#1c1f26] text-[#a1a1aa] hover:text-[#f4f4f5] transition-colors cursor-pointer text-xs font-mono-num flex items-center gap-1" title="Forward 10s (Right Arrow)">
+                <i data-lucide="rotate-cw" class="w-4 h-4" stroke-width="1.5"></i>
+                <span class="hidden sm:inline">10s</span>
+              </button>
+
+              <div class="flex items-center gap-1.5 ml-2">
+                <button id="btn-mute" type="button" class="w-8 h-8 rounded-md hover:bg-[#1c1f26] text-[#a1a1aa] hover:text-[#f4f4f5] flex items-center justify-center transition-colors cursor-pointer" title="Mute (M)">
+                  <i id="icon-vol" data-lucide="volume-2" class="w-4 h-4" stroke-width="1.5"></i>
+                </button>
+                <input id="vol-bar" type="range" min="0" max="1" step="0.05" value="1" class="seek-bar w-16 sm:w-20" aria-label="Volume" />
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button id="btn-toggle-ambient" type="button" class="h-7 px-2.5 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.12)] text-[#e5a00d] text-xs font-mono-num transition-colors cursor-pointer" title="Toggle ambient backdrop">
+                Ambient On
+              </button>
+              <button id="btn-toggle-cc" type="button" class="h-7 px-2.5 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.12)] text-[#e5a00d] text-xs font-mono-num transition-colors cursor-pointer" title="Toggle subtitles (C)">
+                CC On
+              </button>
+              <select id="select-speed" class="h-7 bg-[#1c1f26] border border-[rgba(244,244,245,0.08)] text-[#f4f4f5] text-xs font-mono-num rounded-md px-2 outline-none cursor-pointer" aria-label="Playback speed">
+                <option value="0.5">0.5x</option>
+                <option value="0.75">0.75x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2.0x</option>
+              </select>
+              <button id="btn-pip" type="button" class="w-8 h-8 rounded-md hover:bg-[#1c1f26] text-[#a1a1aa] hover:text-[#f4f4f5] flex items-center justify-center transition-colors cursor-pointer" title="Picture in picture">
+                <i data-lucide="picture-in-picture-2" class="w-4 h-4" stroke-width="1.5"></i>
+              </button>
+              <button id="btn-fullscreen" type="button" class="w-8 h-8 rounded-md hover:bg-[#1c1f26] text-[#a1a1aa] hover:text-[#f4f4f5] flex items-center justify-center transition-colors cursor-pointer" title="Fullscreen (F)">
+                <i id="icon-fs" data-lucide="maximize" class="w-4 h-4" stroke-width="1.5"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Controls Grid -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 relative z-10">
+      <!-- Stream URL & Live Translation Panel -->
+      <div class="bg-[#14161b] border border-[rgba(244,244,245,0.08)] rounded-xl p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-medium text-[#f4f4f5]">Stream URL</h2>
+          <span class="font-mono-num text-[11px] text-[#71717a]">MP4 · M3U8 · MPD · YouTube · Vimeo</span>
+        </div>
+
+        <form id="url-form" class="flex gap-2">
+          <input id="input-url" type="url" placeholder="https://example.com/movie.mp4 or stream.m3u8" class="flex-1 h-9 bg-[#0c0d10] border border-[rgba(244,244,245,0.1)] focus:border-[#e5a00d] rounded-md px-3 text-xs text-[#f4f4f5] placeholder:text-[#71717a] outline-none transition-colors" />
+          <button type="submit" class="h-9 px-4 rounded-md bg-[#f4f4f5] hover:bg-[#e4e4e7] text-xs font-medium text-[#0c0d10] transition-colors cursor-pointer shrink-0">
+            Load URL
+          </button>
+        </form>
+
+        <!-- English to Burmese Translation Controls -->
+        <div class="border-t border-[rgba(244,244,245,0.08)] pt-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-[#f4f4f5]">English to Burmese captions</span>
+            <span id="translate-status" class="font-mono-num text-[11px] text-[#71717a]">Standard fallback</span>
+          </div>
+          <div class="flex gap-2">
+            <input id="input-gemini-key" type="password" placeholder="Gemini API key (for natural Burmese translation)" class="flex-1 h-8 bg-[#0c0d10] border border-[rgba(244,244,245,0.1)] focus:border-[#e5a00d] rounded-md px-3 text-xs text-[#f4f4f5] placeholder:text-[#71717a] outline-none transition-colors" />
+            <button id="btn-save-gemini-key" type="button" class="h-8 px-3 rounded-md bg-[#1c1f26] hover:bg-[#252932] border border-[rgba(244,244,245,0.08)] text-xs text-[#f4f4f5] transition-colors cursor-pointer shrink-0">
+              Save key
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-translate-subs" type="button" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-[#1c1f26] hover:bg-[#252932] border border-[rgba(244,244,245,0.08)] text-xs text-[#f4f4f5] transition-colors cursor-pointer">
+              <i data-lucide="languages" class="w-3.5 h-3.5 text-[#e5a00d]" stroke-width="1.5"></i>
+              <span>Translate loaded subs (EN → MM)</span>
+            </button>
+            <button id="btn-auto-translate" type="button" class="h-8 px-3 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.12)] text-xs text-[#e5a00d] transition-colors cursor-pointer">
+              Auto-translate: On
+            </button>
+            <button id="btn-live-voice" type="button" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-[#1c1f26] hover:bg-[#252932] border border-[rgba(244,244,245,0.08)] text-xs text-[#f4f4f5] transition-colors cursor-pointer">
+              <i data-lucide="mic" class="w-3.5 h-3.5 text-[#a1a1aa]" stroke-width="1.5"></i>
+              <span>Live voice → MM</span>
+            </button>
+            <button id="btn-bilingual-mode" type="button" class="h-8 px-3 rounded-md bg-[#0c0d10] border border-[rgba(244,244,245,0.08)] text-xs text-[#a1a1aa] hover:text-[#f4f4f5] transition-colors cursor-pointer">
+              Mode: Burmese only
+            </button>
+          </div>
+        </div>
+
+        <div class="border-t border-[rgba(244,244,245,0.08)] pt-4 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+          <div class="bg-[#0c0d10] px-2.5 py-1.5 rounded-md border border-[rgba(244,244,245,0.06)] flex items-center justify-between">
+            <span class="text-[#a1a1aa]">Play</span>
+            <kbd class="font-mono-num text-[11px] text-[#f4f4f5]">Space</kbd>
+          </div>
+          <div class="bg-[#0c0d10] px-2.5 py-1.5 rounded-md border border-[rgba(244,244,245,0.06)] flex items-center justify-between">
+            <span class="text-[#a1a1aa]">Seek 10s</span>
+            <kbd class="font-mono-num text-[11px] text-[#f4f4f5]">← / →</kbd>
+          </div>
+          <div class="bg-[#0c0d10] px-2.5 py-1.5 rounded-md border border-[rgba(244,244,245,0.06)] flex items-center justify-between">
+            <span class="text-[#a1a1aa]">Fullscreen</span>
+            <kbd class="font-mono-num text-[11px] text-[#f4f4f5]">F</kbd>
+          </div>
+          <div class="bg-[#0c0d10] px-2.5 py-1.5 rounded-md border border-[rgba(244,244,245,0.06)] flex items-center justify-between">
+            <span class="text-[#a1a1aa]">Subtitles</span>
+            <kbd class="font-mono-num text-[11px] text-[#f4f4f5]">C</kbd>
+          </div>
+          <div class="bg-[#0c0d10] px-2.5 py-1.5 rounded-md border border-[rgba(244,244,245,0.06)] flex items-center justify-between">
+            <span class="text-[#a1a1aa]">Mute</span>
+            <kbd class="font-mono-num text-[11px] text-[#f4f4f5]">M</kbd>
+          </div>
+          <div class="bg-[#0c0d10] px-2.5 py-1.5 rounded-md border border-[rgba(244,244,245,0.06)] flex items-center justify-between">
+            <span class="text-[#a1a1aa]">Volume</span>
+            <kbd class="font-mono-num text-[11px] text-[#f4f4f5]">↑ / ↓</kbd>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtitle Appearance & Sync Panel -->
+      <div class="bg-[#14161b] border border-[rgba(244,244,245,0.08)] rounded-xl p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-medium text-[#f4f4f5]">Subtitle appearance and sync</h2>
+          <span id="sub-count-badge" class="font-mono-num text-[11px] text-[#a1a1aa]">0 cues</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="flex flex-col gap-2">
+            <div class="flex justify-between text-xs">
+              <label for="sub-size" class="text-[#a1a1aa]">Font size</label>
+              <span id="sub-size-val" class="font-mono-num text-[#f4f4f5]">22px</span>
+            </div>
+            <input id="sub-size" type="range" min="14" max="38" step="1" value="22" class="seek-bar w-full" />
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <div class="flex justify-between text-xs">
+              <label for="sub-pos" class="text-[#a1a1aa]">Bottom offset</label>
+              <span id="sub-pos-val" class="font-mono-num text-[#f4f4f5]">14%</span>
+            </div>
+            <input id="sub-pos" type="range" min="4" max="35" step="1" value="14" class="seek-bar w-full" />
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <div class="flex justify-between text-xs">
+              <label for="sub-bg" class="text-[#a1a1aa]">Backdrop opacity</label>
+              <span id="sub-bg-val" class="font-mono-num text-[#f4f4f5]">78%</span>
+            </div>
+            <input id="sub-bg" type="range" min="0" max="100" step="4" value="78" class="seek-bar w-full" />
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-[#a1a1aa]">Sync timing</span>
+              <span id="sub-offset-val" class="font-mono-num text-[#e5a00d]">0.0s</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="btn-offset-minus" type="button" class="flex-1 h-8 rounded-md bg-[#1c1f26] hover:bg-[#252932] text-xs font-mono-num text-[#f4f4f5] border border-[rgba(244,244,245,0.08)] transition-colors cursor-pointer">-0.5s</button>
+              <button id="btn-offset-reset" type="button" class="h-8 px-3 rounded-md bg-[#1c1f26] hover:bg-[#252932] text-xs text-[#a1a1aa] border border-[rgba(244,244,245,0.08)] transition-colors cursor-pointer">Reset</button>
+              <button id="btn-offset-plus" type="button" class="flex-1 h-8 rounded-md bg-[#1c1f26] hover:bg-[#252932] text-xs font-mono-num text-[#f4f4f5] border border-[rgba(244,244,245,0.08)] transition-colors cursor-pointer">+0.5s</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Watch Library -->
+    <section class="bg-[#14161b] border border-[rgba(244,244,245,0.08)] rounded-xl p-5 flex flex-col gap-4 relative z-10">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-medium text-[#f4f4f5]">Watch library</h2>
+          <p class="text-xs text-[#71717a]">Open-license test streams and your saved titles</p>
+          <p class="text-xs text-[#71717a]">No video is stored here. Each title is a link to a video hosted elsewhere.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="lib-search" type="search" placeholder="Search" class="h-8 bg-[#0c0d10] border border-[rgba(244,244,245,0.1)] focus:border-[#e5a00d] rounded-md px-3 text-xs text-[#f4f4f5] placeholder:text-[#71717a] outline-none w-40 sm:w-48 transition-colors" />
+          <button id="btn-toggle-add" type="button" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-[#f4f4f5] hover:bg-[#e4e4e7] text-[#0c0d10] font-medium text-xs transition-colors cursor-pointer">
+            <i data-lucide="plus" class="w-3.5 h-3.5" stroke-width="1.5"></i>
+            <span>Add title</span>
+          </button>
+          <button id="btn-export-lib" type="button" class="h-8 px-3 rounded-md bg-[#1c1f26] hover:bg-[#252932] border border-[rgba(244,244,245,0.08)] text-xs text-[#a1a1aa] hover:text-[#f4f4f5] transition-colors cursor-pointer">Export</button>
+          <button id="btn-import-lib" type="button" class="h-8 px-3 rounded-md bg-[#1c1f26] hover:bg-[#252932] border border-[rgba(244,244,245,0.08)] text-xs text-[#a1a1aa] hover:text-[#f4f4f5] transition-colors cursor-pointer">Import</button>
+        </div>
+      </div>
+
+      <!-- Add Title Form -->
+      <form id="add-title-form" class="hidden bg-[#0c0d10] border border-[rgba(244,244,245,0.08)] rounded-lg p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <input id="new-title" type="text" required placeholder="Title" class="h-9 bg-[#14161b] border border-[rgba(244,244,245,0.1)] rounded-md px-3 text-xs text-[#f4f4f5] outline-none focus:border-[#e5a00d]" />
+        <input id="new-genre" type="text" placeholder="Genre and year" class="h-9 bg-[#14161b] border border-[rgba(244,244,245,0.1)] rounded-md px-3 text-xs text-[#f4f4f5] outline-none focus:border-[#e5a00d]" />
+        <input id="new-poster" type="url" placeholder="Poster URL (optional)" class="h-9 bg-[#14161b] border border-[rgba(244,244,245,0.1)] rounded-md px-3 text-xs text-[#f4f4f5] outline-none focus:border-[#e5a00d]" />
+        <input id="new-stream" type="url" required placeholder="Video stream URL" class="sm:col-span-2 h-9 bg-[#14161b] border border-[rgba(244,244,245,0.1)] rounded-md px-3 text-xs text-[#f4f4f5] outline-none focus:border-[#e5a00d]" />
+        <input id="new-sub-url" type="url" placeholder="Subtitle URL (.srt or .vtt, optional)" class="h-9 bg-[#14161b] border border-[rgba(244,244,245,0.1)] rounded-md px-3 text-xs text-[#f4f4f5] outline-none focus:border-[#e5a00d]" />
+        <textarea id="new-synopsis" rows="2" placeholder="Synopsis (optional)" class="sm:col-span-2 lg:col-span-3 bg-[#14161b] border border-[rgba(244,244,245,0.1)] rounded-md p-3 text-xs text-[#f4f4f5] outline-none focus:border-[#e5a00d]"></textarea>
+        <div class="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
+          <button id="btn-cancel-add" type="button" class="h-8 px-3 rounded-md bg-[#1c1f26] hover:bg-[#252932] text-xs text-[#a1a1aa] cursor-pointer">Cancel</button>
+          <button type="submit" class="h-8 px-4 rounded-md bg-[#f4f4f5] hover:bg-[#e4e4e7] text-xs font-medium text-[#0c0d10] cursor-pointer">Save</button>
+        </div>
+      </form>
+
+      <!-- Catalog Menu -->
+      <div class="flex flex-col gap-3">
+        <div id="catalog-tabs" class="flex flex-wrap gap-2" role="tablist" aria-label="Catalog menu">
+          <button type="button" data-tab="all" class="h-8 px-3.5 rounded-md bg-[#f4f4f5] text-[#0c0d10] text-xs font-medium transition-colors cursor-pointer">All</button>
+          <button type="button" data-tab="film" class="h-8 px-3.5 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.08)] text-[#a1a1aa] hover:text-[#f4f4f5] text-xs font-medium transition-colors cursor-pointer">Films</button>
+          <button type="button" data-tab="series" class="h-8 px-3.5 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.08)] text-[#a1a1aa] hover:text-[#f4f4f5] text-xs font-medium transition-colors cursor-pointer">Series</button>
+          <button type="button" data-tab="saved" class="h-8 px-3.5 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.08)] text-[#a1a1aa] hover:text-[#f4f4f5] text-xs font-medium transition-colors cursor-pointer">Saved</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="genre-filter" class="h-8 bg-[#0c0d10] border border-[rgba(244,244,245,0.08)] text-[#f4f4f5] text-xs rounded-md px-2 outline-none cursor-pointer max-w-full" aria-label="Filter by genre">
+            <option value="">All genres</option>
+          </select>
+          <span id="lib-count" class="font-mono-num text-[11px] text-[#71717a]"></span>
+        </div>
+      </div>
+
+      <!-- Library Cards Grid -->
+      <div id="library-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const video = document.getElementById('video-el');
+      const embedEl = document.getElementById('embed-el');
+      const playerShell = document.getElementById('player-shell');
+      const ambientCanvas = document.getElementById('ambient-canvas');
+      const ambientCtx = ambientCanvas.getContext('2d');
+      const emptyOverlay = document.getElementById('empty-overlay');
+      const dragOverlay = document.getElementById('drag-overlay');
+      const controlsBar = document.getElementById('controls-bar');
+      const topBar = document.getElementById('top-bar');
+      const streamBadge = document.getElementById('stream-badge');
+
+      const inputVideo = document.getElementById('input-video');
+      const inputSub = document.getElementById('input-sub');
+      const inputImportLib = document.getElementById('input-import-lib');
+      const inputUrl = document.getElementById('input-url');
+      const urlForm = document.getElementById('url-form');
+
+      const btnOpenVideo = document.getElementById('btn-open-video');
+      const btnDropVideo = document.getElementById('btn-drop-video');
+      const btnOpenSub = document.getElementById('btn-open-sub');
+      const btnLoadDemo = document.getElementById('btn-load-demo');
+
+      const btnPlay = document.getElementById('btn-play');
+      const btnBack10 = document.getElementById('btn-back-10');
+      const btnFwd10 = document.getElementById('btn-fwd-10');
+      const btnMute = document.getElementById('btn-mute');
+      const btnToggleAmbient = document.getElementById('btn-toggle-ambient');
+      const btnToggleCC = document.getElementById('btn-toggle-cc');
+      const btnPip = document.getElementById('btn-pip');
+      const btnFullscreen = document.getElementById('btn-fullscreen');
+      const selectSpeed = document.getElementById('select-speed');
+
+      const inputGeminiKey = document.getElementById('input-gemini-key');
+      const btnSaveGeminiKey = document.getElementById('btn-save-gemini-key');
+      const btnTranslateSubs = document.getElementById('btn-translate-subs');
+      const btnAutoTranslate = document.getElementById('btn-auto-translate');
+      const btnLiveVoice = document.getElementById('btn-live-voice');
+      const btnBilingualMode = document.getElementById('btn-bilingual-mode');
+      const translateStatus = document.getElementById('translate-status');
+
+      const seekBar = document.getElementById('seek-bar');
+      const volBar = document.getElementById('vol-bar');
+      const timeCurrent = document.getElementById('time-current');
+      const timeDuration = document.getElementById('time-duration');
+      const nowPlayingTitle = document.getElementById('now-playing-title');
+      const nowPlayingSub = document.getElementById('now-playing-sub');
+
+      const subtitleLayer = document.getElementById('subtitle-layer');
+      const subtitleBox = document.getElementById('subtitle-box');
+      const subCountBadge = document.getElementById('sub-count-badge');
+
+      const subSize = document.getElementById('sub-size');
+      const subSizeVal = document.getElementById('sub-size-val');
+      const subPos = document.getElementById('sub-pos');
+      const subPosVal = document.getElementById('sub-pos-val');
+      const subBg = document.getElementById('sub-bg');
+      const subBgVal = document.getElementById('sub-bg-val');
+      const subOffsetVal = document.getElementById('sub-offset-val');
+      const btnOffsetMinus = document.getElementById('btn-offset-minus');
+      const btnOffsetReset = document.getElementById('btn-offset-reset');
+      const btnOffsetPlus = document.getElementById('btn-offset-plus');
+
+      const libSearch = document.getElementById('lib-search');
+      const btnToggleAdd = document.getElementById('btn-toggle-add');
+      const btnCancelAdd = document.getElementById('btn-cancel-add');
+      const addTitleForm = document.getElementById('add-title-form');
+      const btnExportLib = document.getElementById('btn-export-lib');
+      const btnImportLib = document.getElementById('btn-import-lib');
+      const libraryGrid = document.getElementById('library-grid');
+      const catalogTabs = document.getElementById('catalog-tabs');
+      const genreFilter = document.getElementById('genre-filter');
+      const libCount = document.getElementById('lib-count');
+
+      const toast = document.getElementById('toast');
+      const toastMsg = document.getElementById('toast-msg');
+
+      const DEFAULT_CATALOG = [
+        {
+          id: 'open_bbb_hls',
+          title: 'Big Buck Bunny (HLS)',
+          genre: 'Animation · 2008 · CC-BY',
+          poster: '',
+          streamUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+          subUrl: '',
+          synopsis: 'A gentle giant rabbit plots comical revenge after three mischievous rodents harass him in the forest.'
+        },
+        {
+          id: 'open_bbb_dash',
+          title: 'Big Buck Bunny (DASH)',
+          genre: 'Animation · 2008 · CC-BY',
+          poster: '',
+          streamUrl: 'https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd',
+          subUrl: '',
+          synopsis: 'Adaptive MPEG-DASH stream of the Blender Foundation open short film at 30 frames per second.'
+        },
+        {
+          id: 'open_bbb_mp4',
+          title: 'Big Buck Bunny (Direct MP4)',
+          genre: 'Animation · 2008 · CC-BY',
+          poster: '',
+          streamUrl: 'https://www.w3schools.com/tags/mov_bbb.mp4',
+          subUrl: '',
+          synopsis: 'Lightweight MP4 clip from Big Buck Bunny for instant browser playback and subtitle sync testing.'
+        }
+      ];
+
+      let currentObjectUrl = null;
+      let activeRemoteUrl = null;
+      let hlsInstance = null;
+      let dashInstance = null;
+      let cues = [];
+      let ccEnabled = true;
+      let ambientEnabled = true;
+      let bilingualMode = false;
+      let autoTranslateOnLoad = true;
+      let geminiApiKey = '';
+      let subOffset = 0;
+      let toastTimer = null;
+      let isSeeking = false;
+      let ambientRaf = null;
+      let library = [...DEFAULT_CATALOG];
+      let catalogTab = 'all';
+      let genreChoice = '';
+      let prefillItemId = null;
+      let savedIds = [];
+      try {
+        const rawSaved = JSON.parse(localStorage.getItem('cinesub_saved_v1') || '[]');
+        if (Array.isArray(rawSaved)) savedIds = rawSaved.filter((x) => typeof x === 'string');
+      } catch (e) {}
+
+      function getItemType(item) {
+        return item && item.type === 'series' ? 'series' : 'film';
+      }
+
+      function saveSaved() {
+        try {
+          localStorage.setItem('cinesub_saved_v1', JSON.stringify(savedIds));
+        } catch (e) {}
+      }
+
+      function genreNames(item) {
+        return String((item && item.genre) || '').split('·')[0].split(',').map((g) => g.trim()).filter(Boolean);
+      }
+
+      function rebuildGenreFilter() {
+        const seen = new Map();
+        library.forEach((item) => {
+          genreNames(item).forEach((g) => {
+            if (!seen.has(g)) seen.set(g, g);
+          });
+        });
+        const current = genreChoice;
+        genreFilter.innerHTML = '<option value="">All genres</option>' + [...seen.keys()].sort().map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
+        genreFilter.value = [...seen.keys()].includes(current) ? current : '';
+        genreChoice = genreFilter.value;
+      }
+
+      function updateCatalogTabs() {
+        catalogTabs.querySelectorAll('[data-tab]').forEach((btn) => {
+          const active = btn.getAttribute('data-tab') === catalogTab;
+          btn.className = active
+            ? 'h-8 px-3.5 rounded-md bg-[#f4f4f5] text-[#0c0d10] text-xs font-medium transition-colors cursor-pointer'
+            : 'h-8 px-3.5 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.08)] text-[#a1a1aa] hover:text-[#f4f4f5] text-xs font-medium transition-colors cursor-pointer';
+        });
+      }
+
+      function openAddStreamForm(item) {
+        prefillItemId = item.id;
+        document.getElementById('new-title').value = item.title || '';
+        document.getElementById('new-genre').value = item.genre || '';
+        document.getElementById('new-poster').value = item.poster || '';
+        document.getElementById('new-stream').value = '';
+        document.getElementById('new-sub-url').value = item.subUrl || '';
+        document.getElementById('new-synopsis').value = item.synopsis || '';
+        addTitleForm.classList.remove('hidden');
+        if (typeof addTitleForm.scrollIntoView === 'function') addTitleForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        showToast('Add a stream link for "' + item.title + '"');
+      }
+      let liveVoiceCaption = '';
+      let recognition = null;
+      let isListening = false;
+      const translationCache = new Map();
+
+      function showToast(message) {
+        toastMsg.textContent = message;
+        toast.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.add('hidden');
+        }, 3600);
+      }
+
+      function paintAmbientFrame() {
+        if (!ambientEnabled || video.paused || video.ended || video.readyState < 2) return;
+        try {
+          ambientCtx.drawImage(video, 0, 0, ambientCanvas.width, ambientCanvas.height);
+        } catch (err) {
+          // Cross-origin frame sampling blocked by browser; keep soft fallback tint
+          ambientCtx.fillStyle = '#2a1f10';
+          ambientCtx.fillRect(0, 0, ambientCanvas.width, ambientCanvas.height);
+        }
+        ambientRaf = requestAnimationFrame(paintAmbientFrame);
+      }
+
+      function stopAmbientLoop() {
+        if (ambientRaf) {
+          cancelAnimationFrame(ambientRaf);
+          ambientRaf = null;
+        }
+      }
+
+      function destroyActiveStreams() {
+        stopAmbientLoop();
+        if (hlsInstance) {
+          hlsInstance.destroy();
+          hlsInstance = null;
+        }
+        if (dashInstance) {
+          dashInstance.reset();
+          dashInstance = null;
+        }
+        if (currentObjectUrl) {
+          URL.revokeObjectURL(currentObjectUrl);
+          currentObjectUrl = null;
+        }
+        activeRemoteUrl = null;
+        video.removeAttribute('src');
+        embedEl.src = 'about:blank';
+        embedEl.classList.add('hidden');
+        video.classList.remove('hidden');
+      }
+
+      function formatTime(sec) {
+        if (!Number.isFinite(sec) || sec < 0) return '00:00';
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = Math.floor(sec % 60);
+        const mm = String(m).padStart(2, '0');
+        const ss = String(s).padStart(2, '0');
+        return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+      }
+
+      function parseTimestamp(ts) {
+        const cleaned = ts.trim().replace(',', '.');
+        const parts = cleaned.split(':');
+        if (parts.length === 3) {
+          return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+        }
+        if (parts.length === 2) {
+          return Number(parts[0]) * 60 + Number(parts[1]);
+        }
+        return 0;
+      }
+
+      function parseSubtitles(rawText) {
+        const text = rawText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        const blocks = text.split(/\n{2,}/);
+        const parsed = [];
+        for (const block of blocks) {
+          const lines = block.trim().split('\n').filter(Boolean);
+          if (lines.length === 0) continue;
+          if (lines[0].startsWith('WEBVTT') || lines[0].startsWith('NOTE')) continue;
+          const timeLineIdx = lines.findIndex((l) => l.includes('-->'));
+          if (timeLineIdx === -1) continue;
+          const [startRaw, endRaw] = lines[timeLineIdx].split('-->');
+          const start = parseTimestamp(startRaw);
+          const end = parseTimestamp(endRaw.trim().split(' ')[0]);
+          const bodyLines = lines.slice(timeLineIdx + 1).map((l) => l.replace(/<[^>]+>/g, ''));
+          const cueText = bodyLines.join('\n').trim();
+          if (cueText && Number.isFinite(start) && Number.isFinite(end)) {
+            parsed.push({ start, end, text: cueText, translated: '' });
+          }
+        }
+        return parsed;
+      }
+
+      async function translateBatchWithGemini(texts) {
+        if (!geminiApiKey || texts.length === 0) return null;
+        try {
+          const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(geminiApiKey);
+          const prompt = 'Translate each English movie subtitle line into natural, conversational Burmese (Myanmar Unicode). Return ONLY a JSON array of strings in the exact same order and length as the input array.\n\nInput:\n' + JSON.stringify(texts);
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
+            })
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          const raw = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] ? data.candidates[0].content.parts[0].text : '';
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr) && arr.length === texts.length) {
+            return arr.map((item) => String(item || ''));
+          }
+        } catch (err) {}
+        return null;
+      }
+
+      async function translateEnToMy(text) {
+        const key = text.trim();
+        if (!key) return '';
+        if (translationCache.has(key)) return translationCache.get(key);
+        if (geminiApiKey) {
+          const geminiOut = await translateBatchWithGemini([key]);
+          if (geminiOut && geminiOut[0]) {
+            translationCache.set(key, geminiOut[0]);
+            return geminiOut[0];
+          }
+        }
+        try {
+          const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=my&dt=t&q=' + encodeURIComponent(key);
+          const res = await fetch(url);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          const out = Array.isArray(data) && Array.isArray(data[0])
+            ? data[0].map((seg) => seg[0] || '').join('')
+            : '';
+          if (out) {
+            translationCache.set(key, out);
+            return out;
+          }
+        } catch (err) {}
+        return '';
+      }
+
+      async function runBatchSubtitleTranslation() {
+        if (cues.length === 0) {
+          showToast('Load an English .srt or .vtt subtitle file first');
+          return;
+        }
+        const pending = cues.filter((c) => !c.translated);
+        if (pending.length === 0) {
+          translateStatus.textContent = geminiApiKey ? 'Gemini Burmese ready' : 'Burmese ready';
+          return;
+        }
+        const chunkSize = geminiApiKey ? 20 : 1;
+        let done = 0;
+        for (let i = 0; i < pending.length; i += chunkSize) {
+          const batch = pending.slice(i, i + chunkSize);
+          if (geminiApiKey) {
+            const texts = batch.map((c) => c.text);
+            const translatedArr = await translateBatchWithGemini(texts);
+            if (translatedArr) {
+              batch.forEach((c, idx) => {
+                c.translated = translatedArr[idx] || '';
+                if (c.translated) translationCache.set(c.text.trim(), c.translated);
+              });
+            } else {
+              for (const c of batch) c.translated = await translateEnToMy(c.text);
+            }
+          } else {
+            for (const c of batch) c.translated = await translateEnToMy(c.text);
+          }
+          done += batch.length;
+          translateStatus.textContent = `Translating ${done}/${pending.length}`;
+          renderActiveSubtitle();
+        }
+        translateStatus.textContent = geminiApiKey ? 'Gemini Burmese ready' : 'Burmese ready';
+        showToast(geminiApiKey ? 'Translated subtitles with Gemini' : 'Translated subtitles to Burmese');
+      }
+
+      function renderActiveSubtitle() {
+        if (!ccEnabled) {
+          subtitleBox.classList.add('hidden');
+          return;
+        }
+        if (isListening && liveVoiceCaption) {
+          subtitleBox.textContent = liveVoiceCaption;
+          subtitleBox.classList.remove('hidden');
+          return;
+        }
+        if (cues.length === 0) {
+          subtitleBox.classList.add('hidden');
+          return;
+        }
+        const t = video.currentTime - subOffset;
+        const active = cues.filter((c) => t >= c.start && t <= c.end);
+        if (active.length > 0) {
+          const lines = active.map((c) => {
+            if (c.translated) {
+              return bilingualMode ? `${c.text}\n${c.translated}` : c.translated;
+            }
+            return c.text;
+          });
+          subtitleBox.textContent = lines.join('\n');
+          subtitleBox.classList.remove('hidden');
+        } else {
+          subtitleBox.classList.add('hidden');
+        }
+      }
+
+      function updateSeekVisuals() {
+        const dur = video.duration || 0;
+        const cur = video.currentTime || 0;
+        const pct = dur > 0 ? (cur / dur) * 100 : 0;
+        seekBar.style.background = `linear-gradient(to right, #e5a00d ${pct}%, rgba(244,244,245,0.2) ${pct}%)`;
+        timeCurrent.textContent = formatTime(cur);
+        timeDuration.textContent = formatTime(dur);
+        if (!isSeeking) {
+          seekBar.value = dur > 0 ? cur : 0;
+        }
+      }
+
+      function updateVolumeVisuals() {
+        const v = video.muted ? 0 : video.volume;
+        const pct = v * 100;
+        volBar.value = v;
+        volBar.style.background = `linear-gradient(to right, #e5a00d ${pct}%, rgba(244,244,245,0.2) ${pct}%)`;
+        const iconName = v === 0 ? 'volume-x' : v < 0.5 ? 'volume-1' : 'volume-2';
+        btnMute.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4" stroke-width="1.5"></i>`;
+        if (window.lucide) lucide.createIcons();
+      }
+
+      function updatePlayButton() {
+        const iconName = video.paused ? 'play' : 'pause';
+        btnPlay.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4" stroke-width="1.5"></i>`;
+        if (window.lucide) lucide.createIcons();
+      }
+
+      function activatePlayerUI(title, badgeText, isEmbed) {
+        emptyOverlay.classList.add('hidden');
+        if (isEmbed) {
+          controlsBar.classList.add('hidden');
+          video.classList.add('hidden');
+          embedEl.classList.remove('hidden');
+        } else {
+          controlsBar.classList.remove('hidden');
+          embedEl.classList.add('hidden');
+          video.classList.remove('hidden');
+        }
+        topBar.classList.remove('opacity-0');
+        nowPlayingTitle.textContent = title;
+        if (badgeText) {
+          streamBadge.textContent = badgeText;
+          streamBadge.classList.remove('hidden');
+        } else {
+          streamBadge.classList.add('hidden');
+        }
+      }
+
+      function resolveEmbedUrl(url) {
+        try {
+          const u = new URL(url);
+          const ytOrigin = (window.location.origin && window.location.origin !== 'null') ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
+          if (u.hostname.includes('youtube.com') && u.searchParams.get('v')) {
+            return `https://www.youtube-nocookie.com/embed/${u.searchParams.get('v')}?autoplay=1&rel=0${ytOrigin}`;
+          }
+          if (u.hostname === 'youtu.be' && u.pathname.length > 1) {
+            return `https://www.youtube-nocookie.com/embed/${u.pathname.slice(1)}?autoplay=1&rel=0${ytOrigin}`;
+          }
+          if (u.hostname.includes('youtube.com') && u.pathname.startsWith('/shorts/')) {
+            const id = u.pathname.split('/')[2];
+            if (id) return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0${ytOrigin}`;
+          }
+          if (u.hostname.includes('vimeo.com') && /^\/\d+/.test(u.pathname)) {
+            return `https://player.vimeo.com/video${u.pathname}?autoplay=1`;
+          }
+          if (u.hostname.includes('dailymotion.com') && u.pathname.startsWith('/video/')) {
+            const id = u.pathname.split('/')[2];
+            if (id) return `https://www.dailymotion.com/embed/video/${id}?autoplay=1`;
+          }
+          if (u.hostname.includes('drive.google.com') && u.pathname.includes('/file/d/')) {
+            const m = u.pathname.match(/\/file\/d\/([^/]+)/);
+            if (m && m[1]) return `https://drive.google.com/file/d/${m[1]}/preview`;
+          }
+        } catch (e) {}
+        return null;
+      }
+
+      function loadVideoFile(file) {
+        if (!file) return;
+        destroyActiveStreams();
+        currentObjectUrl = URL.createObjectURL(file);
+        video.src = currentObjectUrl;
+        video.load();
+        activatePlayerUI(file.name, 'Local', false);
+        video.play().catch(() => {});
+        showToast(`Loaded ${file.name}`);
+      }
+
+      function loadStreamUrl(url, titleOverride) {
+        if (!url) return;
+        destroyActiveStreams();
+        const label = titleOverride || url;
+        activeRemoteUrl = url;
+
+        const embedTarget = resolveEmbedUrl(url);
+        if (embedTarget) {
+          embedEl.src = embedTarget;
+          activatePlayerUI(label, 'Video Embed', true);
+          showToast('Opened video player');
+          return;
+        }
+
+        const lower = url.toLowerCase().split('?')[0];
+        if (lower.includes('.m3u8')) {
+          if (window.Hls && Hls.isSupported()) {
+            hlsInstance = new Hls();
+            hlsInstance.loadSource(url);
+            hlsInstance.attachMedia(video);
+            hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+              video.play().catch(() => {});
+            });
+            hlsInstance.on(Hls.Events.ERROR, (event, data) => {
+              if (data && data.fatal) {
+                showToast('HLS stream could not be loaded');
+              }
+            });
+            activatePlayerUI(label, 'HLS', false);
+            showToast('Loading HLS stream');
+            return;
+          }
+          if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = url;
+            activatePlayerUI(label, 'HLS', false);
+            video.play().catch(() => {});
+            return;
+          }
+        }
+
+        if (lower.includes('.mpd') && window.dashjs) {
+          dashInstance = dashjs.MediaPlayer().create();
+          dashInstance.initialize(video, url, true);
+          activatePlayerUI(label, 'DASH', false);
+          showToast('Loading DASH stream');
+          return;
+        }
+
+        video.src = url;
+        video.load();
+        activatePlayerUI(label, 'Direct', false);
+        video.play().catch(() => {});
+        showToast('Loading video stream');
+      }
+
+      async function loadSubtitleUrl(subUrl) {
+        if (!subUrl) return;
+        try {
+          const res = await fetch(subUrl);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const text = await res.text();
+          cues = parseSubtitles(text);
+          subCountBadge.textContent = `${cues.length} cues`;
+          nowPlayingSub.textContent = `${cues.length} subtitle lines`;
+          ccEnabled = true;
+          btnToggleCC.textContent = 'CC On';
+          renderActiveSubtitle();
+        } catch (err) {
+          showToast('Remote subtitle unavailable');
+        }
+      }
+
+      function loadSubtitleFile(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function (e) {
+          const parsed = parseSubtitles(String(e.target.result || ''));
+          cues = parsed;
+          subCountBadge.textContent = `${cues.length} cues`;
+          nowPlayingSub.textContent = `${file.name} (${cues.length})`;
+          ccEnabled = true;
+          btnToggleCC.textContent = 'CC On';
+          renderActiveSubtitle();
+          showToast(cues.length > 0 ? `Loaded ${cues.length} subtitle lines` : 'No valid subtitle cues found');
+          if (cues.length > 0 && autoTranslateOnLoad) {
+            runBatchSubtitleTranslation();
+          }
+        };
+        reader.readAsText(file, 'UTF-8');
+      }
+
+      function loadDemoVideo() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 360;
+        const ctx = canvas.getContext('2d');
+
+        if (typeof canvas.captureStream === 'function' && typeof MediaRecorder !== 'undefined') {
+          const stream = canvas.captureStream(24);
+          const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm';
+          let recorder;
+          try {
+            recorder = new MediaRecorder(stream, { mimeType: mime });
+          } catch (err) {
+            showToast('In-memory demo recording is not supported in this browser');
+            return;
+          }
+          const chunks = [];
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) chunks.push(e.data);
+          };
+          recorder.onstop = () => {
+            destroyActiveStreams();
+            const blob = new Blob(chunks, { type: 'video/webm' });
+            currentObjectUrl = URL.createObjectURL(blob);
+            video.src = currentObjectUrl;
+            video.loop = true;
+            activatePlayerUI('Test clip', 'Demo', false);
+            cues = [
+              { start: 0.2, end: 2.4, text: 'Welcome to CineSub player with adaptive ambient light', translated: 'အလိုအလျောက် နောက်ခံအရောင်ပြောင်းစနစ် ပါဝင်သော CineSub မှ ကြိုဆိုပါသည်' },
+              { start: 2.5, end: 5.0, text: 'English captions can translate into Burmese', translated: 'အင်္ဂလိပ်စာတန်းထိုးများကို မြန်မာဘာသာသို့ ပြန်ဆိုနိုင်ပါသည်' }
+            ];
+            subCountBadge.textContent = `${cues.length} cues`;
+            nowPlayingSub.textContent = 'Demo captions (EN + MM)';
+            video.play().catch(() => {});
+            showToast('Test clip loaded');
+          };
+
+          let frame = 0;
+          recorder.start();
+          const drawTimer = setInterval(() => {
+            frame += 1;
+            const hue = (frame * 3) % 360;
+            ctx.fillStyle = `hsl(${hue}, 38%, 16%)`;
+            ctx.fillRect(0, 0, 640, 360);
+
+            ctx.fillStyle = `hsl(${(hue + 50) % 360}, 78%, 56%)`;
+            ctx.beginPath();
+            ctx.arc(320 + Math.sin(frame * 0.12) * 140, 150, 26, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#f4f4f5';
+            ctx.font = '500 18px Plus Jakarta Sans, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('CineSub Screening Test', 320, 224);
+
+            if (frame >= 120) {
+              clearInterval(drawTimer);
+              recorder.stop();
+            }
+          }, 42);
+        } else {
+          showToast('Choose a local video file or enter a stream URL');
+        }
+      }
+
+      btnSaveGeminiKey.addEventListener('click', () => {
+        geminiApiKey = inputGeminiKey.value.trim();
+        try {
+          if (geminiApiKey) localStorage.setItem('cinesub_gemini_key', geminiApiKey);
+          else localStorage.removeItem('cinesub_gemini_key');
+        } catch (e) {}
+        translateStatus.textContent = geminiApiKey ? 'Gemini 2.5 Flash ready' : 'Standard fallback';
+        showToast(geminiApiKey ? 'Saved Gemini API key' : 'Cleared Gemini API key');
+      });
+
+      btnAutoTranslate.addEventListener('click', () => {
+        autoTranslateOnLoad = !autoTranslateOnLoad;
+        btnAutoTranslate.textContent = autoTranslateOnLoad ? 'Auto-translate: On' : 'Auto-translate: Off';
+        btnAutoTranslate.className = autoTranslateOnLoad
+          ? 'h-8 px-3 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.12)] text-xs text-[#e5a00d] transition-colors cursor-pointer'
+          : 'h-8 px-3 rounded-md bg-[#0c0d10] border border-[rgba(244,244,245,0.08)] text-xs text-[#a1a1aa] transition-colors cursor-pointer';
+      });
+
+      btnTranslateSubs.addEventListener('click', runBatchSubtitleTranslation);
+
+      // Live English Voice -> Burmese Captions via Web Speech API
+      btnLiveVoice.addEventListener('click', () => {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec) {
+          showToast('Live voice recognition is not supported in this browser; load an .srt/.vtt file to translate');
+          return;
+        }
+        if (isListening && recognition) {
+          isListening = false;
+          recognition.stop();
+          btnLiveVoice.classList.remove('border-[#e5a00d]');
+          translateStatus.textContent = 'Ready';
+          liveVoiceCaption = '';
+          renderActiveSubtitle();
+          return;
+        }
+        try {
+          recognition = new SpeechRec();
+          recognition.lang = 'en-US';
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.onresult = async (event) => {
+            const last = event.results[event.results.length - 1];
+            const transcript = last && last[0] ? last[0].transcript.trim() : '';
+            if (!transcript) return;
+            if (last.isFinal) {
+              const my = await translateEnToMy(transcript);
+              liveVoiceCaption = my ? (bilingualMode ? `${transcript}\n${my}` : my) : transcript;
+              renderActiveSubtitle();
+            } else {
+              liveVoiceCaption = transcript;
+              renderActiveSubtitle();
+            }
+          };
+          recognition.onerror = () => {
+            isListening = false;
+            btnLiveVoice.classList.remove('border-[#e5a00d]');
+            translateStatus.textContent = 'Mic unavailable';
+            showToast('Microphone access was blocked; use Translate loaded subs for .srt/.vtt files');
+          };
+          recognition.start();
+          isListening = true;
+          ccEnabled = true;
+          btnToggleCC.textContent = 'CC On';
+          btnLiveVoice.classList.add('border-[#e5a00d]');
+          translateStatus.textContent = 'Listening (EN → MM)';
+          showToast('Listening for English speech to translate to Burmese');
+        } catch (err) {
+          showToast('Could not start live voice translation');
+        }
+      });
+
+      btnBilingualMode.addEventListener('click', () => {
+        bilingualMode = !bilingualMode;
+        btnBilingualMode.textContent = bilingualMode ? 'Mode: EN + Burmese' : 'Mode: Burmese only';
+        renderActiveSubtitle();
+      });
+
+      function saveLibrary() {
+        try {
+          localStorage.setItem('cinesub_library_v2', JSON.stringify(library));
+        } catch (e) {}
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function renderLibrary() {
+        const q = (libSearch.value || '').trim().toLowerCase();
+        const filtered = library.filter((item) => {
+          const type = getItemType(item);
+          if (catalogTab === 'film' && type !== 'film') return false;
+          if (catalogTab === 'series' && type !== 'series') return false;
+          if (catalogTab === 'saved' && !savedIds.includes(item.id)) return false;
+          if (genreChoice && !genreNames(item).includes(genreChoice)) return false;
+          if (q && !item.title.toLowerCase().includes(q) && !(item.genre || '').toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        if (libCount) libCount.textContent = `${filtered.length} of ${library.length} titles`;
+
+        if (filtered.length === 0) {
+          const msg = catalogTab === 'saved'
+            ? 'No saved titles yet. Tap the heart on a title to save it.'
+            : 'No matching titles in library';
+          libraryGrid.innerHTML = `
+            <div class="col-span-full bg-[#0c0d10] border border-dashed border-[rgba(244,244,245,0.1)] rounded-lg p-6 text-center text-xs text-[#71717a]">
+              ${msg}
+            </div>
+          `;
+          return;
+        }
+
+        libraryGrid.innerHTML = filtered.map((item) => {
+          const isSaved = savedIds.includes(item.id);
+          const hasStream = Boolean(item.streamUrl);
+          return `
+          <article class="bg-[#0c0d10] border border-[rgba(244,244,245,0.08)] hover:border-[rgba(244,244,245,0.18)] rounded-lg overflow-hidden flex flex-col transition-colors group">
+            <div class="h-32 bg-[#1c1f26] relative overflow-hidden flex items-center justify-center">
+              ${item.poster ? `<img src="${escapeHtml(item.poster)}" alt="${escapeHtml(item.title)}" class="w-full h-full object-cover" />` : `<i data-lucide="film" class="w-6 h-6 text-[#71717a]" stroke-width="1.5"></i>`}
+              ${hasStream ? `<button type="button" data-play-id="${escapeHtml(item.id)}" class="absolute inset-0 bg-[#0c0d10]/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-[#f4f4f5] cursor-pointer" title="Play">
+                <i data-lucide="play" class="w-6 h-6" stroke-width="1.5"></i>
+              </button>` : ''}
+              ${getItemType(item) === 'series' ? `<span class="absolute top-2 left-2 font-mono-num text-[10px] px-2 py-0.5 rounded bg-[#0c0d10]/85 border border-[rgba(244,244,245,0.12)] text-[#e5a00d]">Series</span>` : ''}
+            </div>
+            <div class="p-4 flex-1 flex flex-col gap-1.5">
+              <div class="flex items-start justify-between gap-2">
+                <h3 class="text-sm font-medium text-[#f4f4f5] line-clamp-1">${escapeHtml(item.title)}</h3>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" data-save-id="${escapeHtml(item.id)}" class="${isSaved ? 'text-[#e5a00d]' : 'text-[#71717a]'} hover:text-[#f4f4f5] transition-colors cursor-pointer" title="${isSaved ? 'Saved' : 'Save'}">
+                    <i data-lucide="heart" class="w-3.5 h-3.5" stroke-width="1.5"${isSaved ? ' fill="currentColor"' : ''}></i>
+                  </button>
+                  <button type="button" data-del-id="${escapeHtml(item.id)}" class="text-[#71717a] hover:text-[#f4f4f5] transition-colors cursor-pointer shrink-0" title="Remove">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5" stroke-width="1.5"></i>
+                  </button>
+                </div>
+              </div>
+              ${item.genre ? `<p class="text-[11px] font-mono-num text-[#71717a]">${escapeHtml(item.genre)}</p>` : ''}
+              ${item.cast ? `<p class="text-[11px] text-[#71717a] line-clamp-1">${escapeHtml(item.cast)}</p>` : ''}
+              ${item.synopsis ? `<p class="text-xs text-[#a1a1aa] line-clamp-2 leading-relaxed mt-0.5">${escapeHtml(item.synopsis)}</p>` : ''}
+              <div class="mt-auto pt-3 flex items-center justify-between">
+                ${hasStream
+                  ? `<button type="button" data-play-id="${escapeHtml(item.id)}" class="text-xs font-medium text-[#e5a00d] hover:text-[#f4f4f5] transition-colors cursor-pointer">Play stream</button>`
+                  : `<button type="button" data-add-stream-id="${escapeHtml(item.id)}" class="text-xs font-medium text-[#e5a00d] hover:text-[#f4f4f5] transition-colors cursor-pointer">Add stream link</button>`}
+                ${item.subUrl ? `<span class="font-mono-num text-[10px] text-[#71717a]">SUB</span>` : ''}
+              </div>
+            </div>
+          </article>
+        `;
+        }).join('');
+
+        if (window.lucide) lucide.createIcons();
+      }
+
+      libraryGrid.addEventListener('click', (e) => {
+        const saveBtn = e.target.closest('[data-save-id]');
+        if (saveBtn) {
+          const id = saveBtn.getAttribute('data-save-id');
+          savedIds = savedIds.includes(id) ? savedIds.filter((x) => x !== id) : [...savedIds, id];
+          saveSaved();
+          renderLibrary();
+          return;
+        }
+        const addStreamBtn = e.target.closest('[data-add-stream-id]');
+        if (addStreamBtn) {
+          const id = addStreamBtn.getAttribute('data-add-stream-id');
+          const item = library.find((x) => x.id === id);
+          if (item) openAddStreamForm(item);
+          return;
+        }
+        const playBtn = e.target.closest('[data-play-id]');
+        if (playBtn) {
+          const id = playBtn.getAttribute('data-play-id');
+          const item = library.find((x) => x.id === id);
+          if (item) {
+            inputUrl.value = item.streamUrl;
+            loadStreamUrl(item.streamUrl, item.title);
+            if (item.subUrl) loadSubtitleUrl(item.subUrl);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
+        const delBtn = e.target.closest('[data-del-id]');
+        if (delBtn) {
+          const id = delBtn.getAttribute('data-del-id');
+          library = library.filter((x) => x.id !== id);
+          savedIds = savedIds.filter((x) => x !== id);
+          saveSaved();
+          saveLibrary();
+          rebuildGenreFilter();
+          renderLibrary();
+          showToast('Removed from library');
+        }
+      });
+
+      btnToggleAdd.addEventListener('click', () => {
+        addTitleForm.classList.toggle('hidden');
+        if (addTitleForm.classList.contains('hidden')) prefillItemId = null;
+      });
+      btnCancelAdd.addEventListener('click', () => {
+        addTitleForm.classList.add('hidden');
+        prefillItemId = null;
+      });
+
+      addTitleForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const title = document.getElementById('new-title').value.trim();
+        const genre = document.getElementById('new-genre').value.trim();
+        const poster = document.getElementById('new-poster').value.trim();
+        const streamUrl = document.getElementById('new-stream').value.trim();
+        const subUrl = document.getElementById('new-sub-url').value.trim();
+        const synopsis = document.getElementById('new-synopsis').value.trim();
+        if (!title || !streamUrl) return;
+        if (prefillItemId) {
+          const existing = library.find((x) => x.id === prefillItemId);
+          if (existing) {
+            existing.title = title;
+            existing.genre = genre;
+            existing.poster = poster;
+            existing.streamUrl = streamUrl;
+            existing.subUrl = subUrl;
+            existing.synopsis = synopsis;
+            prefillItemId = null;
+            saveLibrary();
+            rebuildGenreFilter();
+            renderLibrary();
+            addTitleForm.reset();
+            addTitleForm.classList.add('hidden');
+            showToast(`Saved stream link for "${title}"`);
+            return;
+          }
+          prefillItemId = null;
+        }
+        library.unshift({
+          id: 'item_' + Date.now(),
+          title,
+          genre,
+          poster,
+          streamUrl,
+          subUrl,
+          synopsis,
+          type: 'film',
+          cast: ''
+        });
+        saveLibrary();
+        rebuildGenreFilter();
+        renderLibrary();
+        addTitleForm.reset();
+        addTitleForm.classList.add('hidden');
+        showToast(`Saved "${title}"`);
+      });
+
+      libSearch.addEventListener('input', renderLibrary);
+
+      catalogTabs.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-tab]');
+        if (!btn) return;
+        catalogTab = btn.getAttribute('data-tab');
+        updateCatalogTabs();
+        renderLibrary();
+      });
+
+      genreFilter.addEventListener('change', () => {
+        genreChoice = genreFilter.value;
+        renderLibrary();
+      });
+
+      btnExportLib.addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(library, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'cinesub-library.json';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      btnImportLib.addEventListener('click', () => inputImportLib.click());
+      inputImportLib.addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(String(ev.target.result || '[]'));
+            if (!Array.isArray(parsed)) throw new Error('Invalid');
+            library = parsed.filter((x) => x && x.title && x.streamUrl).map((x, idx) => ({
+              id: x.id || ('imp_' + Date.now() + '_' + idx),
+              title: String(x.title),
+              genre: String(x.genre || ''),
+              poster: String(x.poster || ''),
+              streamUrl: String(x.streamUrl),
+              subUrl: String(x.subUrl || ''),
+              synopsis: String(x.synopsis || ''),
+              type: x.type === 'series' ? 'series' : 'film',
+              cast: String(x.cast || '')
+            }));
+            saveLibrary();
+            rebuildGenreFilter();
+            renderLibrary();
+            showToast(`Imported ${library.length} titles`);
+          } catch (err) {
+            showToast('Invalid JSON library file');
+          }
+        };
+        reader.readAsText(f);
+      });
+
+      btnOpenVideo.addEventListener('click', () => inputVideo.click());
+      btnDropVideo.addEventListener('click', () => inputVideo.click());
+      btnOpenSub.addEventListener('click', () => inputSub.click());
+      btnLoadDemo.addEventListener('click', loadDemoVideo);
+
+      inputVideo.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) loadVideoFile(e.target.files[0]);
+      });
+
+      inputSub.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) loadSubtitleFile(e.target.files[0]);
+      });
+
+      urlForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const url = inputUrl.value.trim();
+        if (!url) return;
+        loadStreamUrl(url);
+      });
+
+      playerShell.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dragOverlay.classList.remove('hidden');
+      });
+
+      playerShell.addEventListener('dragleave', () => {
+        dragOverlay.classList.add('hidden');
+      });
+
+      playerShell.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragOverlay.classList.add('hidden');
+        const files = Array.from(e.dataTransfer.files || []);
+        for (const f of files) {
+          const lower = f.name.toLowerCase();
+          if (lower.endsWith('.srt') || lower.endsWith('.vtt')) {
+            loadSubtitleFile(f);
+          } else {
+            loadVideoFile(f);
+          }
+        }
+      });
+
+      video.addEventListener('loadedmetadata', () => {
+        seekBar.max = video.duration || 100;
+        updateSeekVisuals();
+      });
+      video.addEventListener('timeupdate', () => {
+        updateSeekVisuals();
+        renderActiveSubtitle();
+      });
+      video.addEventListener('play', () => {
+        updatePlayButton();
+        if (ambientEnabled) paintAmbientFrame();
+      });
+      video.addEventListener('pause', () => {
+        updatePlayButton();
+        stopAmbientLoop();
+      });
+      video.addEventListener('error', () => {
+        if (!activeRemoteUrl) return;
+        showToast('Could not play this link as a video stream. Use a direct .mp4, .m3u8, .mpd, or YouTube/Vimeo link.');
+      });
+
+      btnPlay.addEventListener('click', () => {
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+      });
+
+      video.addEventListener('click', () => {
+        if (!video.src && !hlsInstance && !dashInstance) return;
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+      });
+
+      btnBack10.addEventListener('click', () => {
+        video.currentTime = Math.max(0, video.currentTime - 10);
+      });
+
+      btnFwd10.addEventListener('click', () => {
+        video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+      });
+
+      seekBar.addEventListener('input', () => {
+        isSeeking = true;
+        timeCurrent.textContent = formatTime(Number(seekBar.value));
+      });
+      seekBar.addEventListener('change', () => {
+        video.currentTime = Number(seekBar.value);
+        isSeeking = false;
+      });
+
+      btnMute.addEventListener('click', () => {
+        video.muted = !video.muted;
+        updateVolumeVisuals();
+      });
+
+      volBar.addEventListener('input', () => {
+        video.muted = false;
+        video.volume = Number(volBar.value);
+        updateVolumeVisuals();
+      });
+
+      selectSpeed.addEventListener('change', () => {
+        video.playbackRate = Number(selectSpeed.value);
+      });
+
+      btnToggleAmbient.addEventListener('click', () => {
+        ambientEnabled = !ambientEnabled;
+        btnToggleAmbient.textContent = ambientEnabled ? 'Ambient On' : 'Ambient Off';
+        btnToggleAmbient.className = ambientEnabled
+          ? 'h-7 px-2.5 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.12)] text-[#e5a00d] text-xs font-mono-num transition-colors cursor-pointer'
+          : 'h-7 px-2.5 rounded-md bg-[#14161b] border border-[rgba(244,244,245,0.08)] text-[#71717a] text-xs font-mono-num transition-colors cursor-pointer';
+        ambientCanvas.classList.toggle('opacity-0', !ambientEnabled);
+        ambientCanvas.classList.toggle('opacity-50', ambientEnabled);
+        if (ambientEnabled && !video.paused) paintAmbientFrame();
+        else stopAmbientLoop();
+      });
+
+      btnToggleCC.addEventListener('click', () => {
+        ccEnabled = !ccEnabled;
+        btnToggleCC.textContent = ccEnabled ? 'CC On' : 'CC Off';
+        btnToggleCC.className = ccEnabled
+          ? 'h-7 px-2.5 rounded-md bg-[#1c1f26] border border-[rgba(244,244,245,0.12)] text-[#e5a00d] text-xs font-mono-num transition-colors cursor-pointer'
+          : 'h-7 px-2.5 rounded-md bg-[#14161b] border border-[rgba(244,244,245,0.08)] text-[#71717a] text-xs font-mono-num transition-colors cursor-pointer';
+        renderActiveSubtitle();
+      });
+
+      btnPip.addEventListener('click', async () => {
+        try {
+          if (document.pictureInPictureElement) {
+            await document.exitPictureInPicture();
+          } else if (document.pictureInPictureEnabled && video.readyState >= 1) {
+            await video.requestPictureInPicture();
+          } else {
+            showToast('Picture in picture is available once a video is loaded');
+          }
+        } catch (err) {
+          showToast('Picture in picture is not supported in this view');
+        }
+      });
+
+      function toggleCinemaFullscreen() {
+        const isCinema = playerShell.classList.toggle('cinema-fullscreen');
+        const iconName = isCinema ? 'minimize' : 'maximize';
+        btnFullscreen.innerHTML = `<i id="icon-fs" data-lucide="${iconName}" class="w-4 h-4" stroke-width="1.5"></i>`;
+        if (window.lucide) lucide.createIcons();
+      }
+
+      btnFullscreen.addEventListener('click', async () => {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen().catch(() => {});
+          return;
+        }
+        if (playerShell.classList.contains('cinema-fullscreen')) {
+          toggleCinemaFullscreen();
+          return;
+        }
+        if (playerShell.requestFullscreen) {
+          try {
+            await playerShell.requestFullscreen();
+            return;
+          } catch (err) {}
+        }
+        if (video.webkitEnterFullscreen) {
+          try {
+            video.webkitEnterFullscreen();
+            return;
+          } catch (err) {}
+        }
+        toggleCinemaFullscreen();
+      });
+
+      function applySubPrefs() {
+        const size = Number(subSize.value);
+        const pos = Number(subPos.value);
+        const bg = Number(subBg.value);
+        subtitleBox.style.fontSize = `${size}px`;
+        subtitleLayer.style.bottom = `${pos}%`;
+        subtitleBox.style.backgroundColor = `rgba(12, 13, 16, ${(bg / 100).toFixed(2)})`;
+        subSizeVal.textContent = `${size}px`;
+        subPosVal.textContent = `${pos}%`;
+        subBgVal.textContent = `${bg}%`;
+        try {
+          localStorage.setItem('cinesub_prefs', JSON.stringify({ size, pos, bg }));
+        } catch (e) {}
+      }
+
+      subSize.addEventListener('input', applySubPrefs);
+      subPos.addEventListener('input', applySubPrefs);
+      subBg.addEventListener('input', applySubPrefs);
+
+      function updateOffsetDisplay() {
+        const sign = subOffset > 0 ? '+' : '';
+        subOffsetVal.textContent = `${sign}${subOffset.toFixed(1)}s`;
+        renderActiveSubtitle();
+      }
+
+      btnOffsetMinus.addEventListener('click', () => {
+        subOffset = Math.round((subOffset - 0.5) * 10) / 10;
+        updateOffsetDisplay();
+      });
+      btnOffsetPlus.addEventListener('click', () => {
+        subOffset = Math.round((subOffset + 0.5) * 10) / 10;
+        updateOffsetDisplay();
+      });
+      btnOffsetReset.addEventListener('click', () => {
+        subOffset = 0;
+        updateOffsetDisplay();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && playerShell.classList.contains('cinema-fullscreen')) {
+          toggleCinemaFullscreen();
+          return;
+        }
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
+        if (!video.src && !hlsInstance && !dashInstance) return;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          video.paused ? video.play().catch(() => {}) : video.pause();
+        } else if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          video.currentTime = Math.max(0, video.currentTime - 10);
+        } else if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+        } else if (e.code === 'ArrowUp') {
+          e.preventDefault();
+          video.volume = Math.min(1, video.volume + 0.1);
+          updateVolumeVisuals();
+        } else if (e.code === 'ArrowDown') {
+          e.preventDefault();
+          video.volume = Math.max(0, video.volume - 0.1);
+          updateVolumeVisuals();
+        } else if (e.key.toLowerCase() === 'f') {
+          btnFullscreen.click();
+        } else if (e.key.toLowerCase() === 'c') {
+          btnToggleCC.click();
+        } else if (e.key.toLowerCase() === 'm') {
+          btnMute.click();
+        }
+      });
+
+      let savedLibLoaded = false;
+      try {
+        const saved = JSON.parse(localStorage.getItem('cinesub_prefs') || 'null');
+        if (saved) {
+          if (saved.size) subSize.value = saved.size;
+          if (saved.pos) subPos.value = saved.pos;
+          if (saved.bg !== undefined) subBg.value = saved.bg;
+        }
+        const savedLib = JSON.parse(localStorage.getItem('cinesub_library_v2') || 'null');
+        if (Array.isArray(savedLib) && savedLib.length > 0) {
+          library = savedLib;
+          savedLibLoaded = true;
+        }
+        const savedKey = localStorage.getItem('cinesub_gemini_key') || '';
+        if (savedKey) {
+          geminiApiKey = savedKey;
+          inputGeminiKey.value = savedKey;
+          translateStatus.textContent = 'Gemini 2.5 Flash ready';
+        }
+      } catch (e) {}
+
+      function normalizeLibrary(items) {
+        return items.filter((x) => x && x.title).map((x, idx) => ({
+          id: String(x.id || ('item_' + idx)),
+          title: String(x.title),
+          genre: String(x.genre || ''),
+          poster: String(x.poster || ''),
+          streamUrl: String(x.streamUrl || ''),
+          subUrl: String(x.subUrl || ''),
+          synopsis: String(x.synopsis || ''),
+          type: x.type === 'series' ? 'series' : 'film',
+          cast: String(x.cast || '')
+        }));
+      }
+
+      async function loadCatalog() {
+        if (!savedLibLoaded) {
+          try {
+            const res = await fetch('movies.json');
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            if (Array.isArray(data) && data.length > 0) {
+              library = normalizeLibrary(data);
+            }
+          } catch (err) {
+            library = [...DEFAULT_CATALOG];
+          }
+        } else {
+          library = normalizeLibrary(library);
+        }
+        rebuildGenreFilter();
+        updateCatalogTabs();
+        renderLibrary();
+      }
+
+      applySubPrefs();
+      updateVolumeVisuals();
+      loadCatalog();
+      if (window.lucide) lucide.createIcons();
+    })();
+  </script>
+</body>
+</html>
